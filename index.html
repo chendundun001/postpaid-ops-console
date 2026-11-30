@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#14283f">
+  <title>智算 · 信用与月度对账运营中心</title>
+  <link rel="stylesheet" href="styles.css?v=14">
+  <script src="vendor/react.development.js" crossorigin="anonymous"></script>
+  <script src="vendor/react-dom.development.js" crossorigin="anonymous"></script>
+  <script src="vendor/babel.min.js" crossorigin="anonymous"></script>
+  <script src="vendor/sheetjs-0.20.3/xlsx.mini.min.js"></script>
+</head>
+<body>
+  <div id="root"></div>
+  <script type="text/babel" src="tweaks-panel.jsx?v=1.10"></script>
+  <script type="text/babel">
+    const TWEAK_DEFAULTS = /*EDITMODE-BEGIN*/{
+      "accent": "#147c72",
+      "density": "regular",
+      "tableFontSize": 13
+    }/*EDITMODE-END*/;
+    window.__POSTPAID_TWEAK_DEFAULTS = TWEAK_DEFAULTS;
+  </script>
+  <script src="receipt-policy.js?v=4"></script>
+  <script type="text/babel" src="receipts.jsx?v=10"></script>
+  <script type="text/babel" src="adjustments.jsx?v=1.14"></script>
+  <script src="credit-policy.js?v=1.23"></script>
+  <script type="text/babel" src="support-pages.jsx?v=1.40"></script>
+  <script type="text/babel" src="monthly-paper.jsx?v=1"></script>
+  <script type="text/babel" src="app.jsx?v=1.94"></script>
+</body>
+</html>
