@@ -9,11 +9,10 @@ const TweakSlider = TweakKit.TweakSlider;
 const FormModal = window.FormModal;
 const ROLES = {
   statementReviewer: { label:'陆遥 · 账单复核',short:'财',title:'账单复核',permissions:['statement'] },
-  billing: { label:'吴桐 · 计费核实',short:'计',title:'计费核实',permissions:[] },
-  finance2: { label: '许宁 · 到账复核', short: '财', title: '到账复核', permissions: ['receipt'] },
+  finance2: { label: '许宁 · 财务审核', short: '财', title: '财务审核', permissions: ['receipt','reversal','reversal-approve'] },
   business: { label: "陈予安 · 商务运营", short: "商", title: "商务运营", permissions: ["request", "refund"] },
-  finance: { label: "沈清禾 · 财务审核", short: "财", title: "财务审核", permissions: ["finance", "receipt", "statement", "dispute", "refund", "reversal", "exception-finance"] },
-  approver: { label: "林知远 · 授权审批", short: "批", title: "授权审批", permissions: ["approve", "refund-approve", "reversal-approve"] },
+  finance: { label: "沈清禾 · 财务审核", short: "财", title: "财务审核", permissions: ["finance", "receipt", "statement", "dispute", "refund", "refund-approve", "reversal", "reversal-approve", "exception-finance"] },
+  approver: { label: "林知远 · 授权审批", short: "批", title: "授权审批", permissions: ["approve", "refund-approve"] },
   observer: { label: "周明 · 经营观察员", short: "观", title: "经营观察员", permissions: [] },
   tech: { label: "方舟 · 技术处理", short: "技", title: "技术处理", permissions: ["exception-tech"] },
   enterprise: { label: "企业管理员 · 门户预览", short: "企", title: "企业管理员", permissions: ["portal"] },
@@ -40,6 +39,7 @@ const NAV = [
   ] }
 ];
 const TITLES = {
+  expenses:['企业账务','费用明细','充值退款记账记录'],
   overview: ["OPERATIONS / CONTROL ROOM", "运营总览", "集中查看授信、资金、账款与月度对账的待办；对象状态分开管理。"],
   "customer-pool": ["CUSTOMERS / BUSINESS DIRECTORY", "企业客户名录", "企业基础名录与授信台账分开；未提交授信申请的企业不会自动生成授信账户。"],
   credit: ["POSTPAID / CREDIT REGISTER", "授信台账", "以商户 ID 管理基础及临时授信；授信配置变更保留版本并走审批。"],
@@ -334,7 +334,7 @@ function creditRepaymentRows(receivable, statement, data) {
   const rows = new Map();
   for (const task of tasks) {
     const receipt = receipts.get(task.receiptId);
-    if (!receipt || receipt.merchantId !== receivable.merchantId || receipt.status === "已冲正") continue;
+    if (!receipt || ReversalPolicy.owner(receipt) !== receivable.merchantId || receipt.status === "已冲正") continue;
     for (const allocation of task.allocations || []) {
       const isReceivablePayment = allocation.receivableId === receivable.id;
       const isPrebillOffset = !receivable.originalBillId && allocation.label === "已计费未出账欠款" && allocation.period === receivable.period && allocation.billingRootId === rootId;
@@ -350,7 +350,10 @@ function creditRepaymentRows(receivable, statement, data) {
 }
 
 function withMonthlyReviewSample(data) {
+  data=window.ReversalPolicy.examples(data);
+  data=window.withRechargeExamples(data);
   data=withRefundSample(data);
+  data=withMixedRefundSample(data);
   const merchantId = "MCH-10218";
   if (data.accounts.some(account => account.merchantId === merchantId)) return data;
 
@@ -382,6 +385,16 @@ function withMonthlyReviewSample(data) {
   };
   return { ...data, accounts: [...data.accounts, ...sample.accounts], statements: [statement, ...data.statements],
     receipts: [...data.receipts, ...sample.receipts], allocations: [...(data.allocations || []), ...sample.allocations] };
+}
+
+function withMixedRefundSample(data) {
+  const merchantId='MCH-RF10', merchant='知禾科技（混合支付演示）';
+  if(data.calls.some(c=>c.callId==='CALL-RF10')) return data;
+  const call={callId:'CALL-RF10',merchantId,merchant,model:'文本生成',completedAt:'2026-10-24 12:00',amount:10,cashPaid:5,creditPaid:5,creditRepaid:2,creditUnpaid:3,status:'已结算',receivableId:'CB-RF10'};
+  const account={...data.accounts[0],id:'CR-RF10',merchantId,merchant,legalName:merchant,cash:0,used:3,unbilled:0,unbilledPeriods:[],reserved:0,overdue:0,extension:null,tempLimit:0};
+  const bill={id:call.receivableId,sourceCallId:call.callId,merchantId,merchant,period:'2026-10',amount:5,paid:2,status:'部分付款',publishedAt:'2026-11-02 10:00',dueAt:'2026-11-25 23:59:59'};
+  const receipt={id:'RC-RF10',merchantId,merchant,payer:merchant,amount:2,bankRef:'DEMO-RF10',status:'已入账',taskStatus:'完成',receivedAt:'2026-11-10 10:00',processedAt:'2026-11-10 10:02',cashRetained:0,allocations:[{receivableId:bill.id,label:'2026-10 已出账欠款',amount:2}]};
+  return {...data,calls:[...data.calls,call],accounts:[...data.accounts,account],receivables:[...data.receivables,bill],receipts:[...data.receipts,receipt]};
 }
 
 function withRefundSample(data) {
@@ -433,7 +446,7 @@ function seedData() {
       { id: "CB-2026-10-10132-S1", merchantId: "MCH-10132", merchant: "砺行智能制造股份有限公司", period: "2026-10", type: "补充账款", amount: 15000, status: "审核通过待发布", createdAt: "2026-11-15 16:05", sourceId: "CALL-2026-10-71D3", originalBillId: "AR-2026-10-10132", relatedStatement: "ST-2026-10-10132", reason: "完成时间晚到的异步调用补充费用；保持原消费归属月份。", dueAt: "", reviewNote: "财务已复算调用用量与价格快照，账期/主体校验通过。", reviewer: "沈清禾", reviewedAt: "2026-11-16 10:30", publishedAt: "", receivableId: "", checks: { merchantVerified: true, periodPreserved: true, consumptionReconciled: true, pricingSnapshotValid: true, prebillOffsetsChecked: true, dueRuleValid: true } }
     ],
     calls: [
-      { callId: "CALL-2026-10-88A1", merchantId: "MCH-10028", merchant: "澄星智能科技有限公司", model: "Doubao-Pro-32K", completedAt: "2026-10-24 15:32", amount: 2000, cashPaid: 500, creditPaid: 1500, creditRepaid: 1000, creditUnpaid: 500, refundedTotal: 0, cashRefunded: 0, creditRefunded: 0, unpaidCreditRefunded: 0, repaidCreditRefunded: 0, receivableId: "AR-2026-10-10028", status: "已结算" }
+      { callId: "CALL-2026-10-88A1", merchantId: "MCH-10028", merchant: "澄星智能科技有限公司", model: "Doubao-Pro-32K", completedAt: "2026-10-24 15:32", amount: 2000, allocationPaidAtVerification:6000, cashPaid: 500, creditPaid: 1500, creditRepaid: 1000, creditUnpaid: 500, refundedTotal: 0, cashRefunded: 0, creditRefunded: 0, unpaidCreditRefunded: 0, repaidCreditRefunded: 0, receivableId: "AR-2026-10-10028", status: "已结算" }
     ],
     refunds: [],
     reversals: [],
@@ -659,7 +672,7 @@ function Metric({ label, value, foot, icon, tone = "" }) {
 function Empty({ title = "暂无记录", hint = "符合条件的记录会显示在这里。" }) {
   return <div className="empty-state"><div className="empty-mark"><Icon name="file" size={17} /></div><strong>{title}</strong><div style={{ marginTop: 5 }}>{hint}</div></div>;
 }
-Object.assign(window, { Icon, Button, Badge, Metric, Panel, Empty, money, nowInput });
+Object.assign(window, { Icon, Button, Badge, Metric, Panel, Empty, money, nowInput,statementMethodTotal:methodTotal });
 
 const correctionDemo = new URLSearchParams(location.search).get('example') === 'correction';
 const storageKey = correctionDemo ? 'postpaid-correction-example' : 'postpaid-ops-console-demo-v1';
@@ -676,6 +689,8 @@ function App({initialData, initialRevision}) {
   const store = React.useRef({revision:initialRevision, saved:initialRevision ? initialData : null, queue:Promise.resolve()});
   const [role, setRole] = useState(correctionDemo ? 'finance' : 'approver');
   const [portalMerchantId, setPortalMerchantId] = useState("MCH-10028");
+  const [adjustmentTab,setAdjustmentTab]=useState('refund');
+  const [reversalReceipt,setReversalReceipt]=useState(null);
   const [page, setPage] = useState(() => {
     const initial = window.location.hash.replace(/^#/, "");
     return TITLES[initial] ? initial : "overview";
@@ -728,7 +743,7 @@ function App({initialData, initialRevision}) {
   const permissions = ROLES[role]?.permissions || [];
   const can = (permission) => role === "observer" ? false : permissions.includes(permission);
   const platformPages = NAV.flatMap(g => g.items.map(i => i.id));
-  const allowedPages = isPortal ? ["statements", "receivables"] : isDeveloper ? ["usage"] : ['billing','statementReviewer'].includes(role) ? ['statements'] : role === "tech" ? ["overview", "exceptions"] : platformPages;
+  const allowedPages = isPortal ? ["statements", "receivables", "expenses"] : isDeveloper ? ["usage"] : role==='statementReviewer' ? ['statements'] : role === "tech" ? ["overview", "exceptions"] : platformPages;
   const pageInfo = TITLES[page] || TITLES.overview;
   const activeRole = ROLES[role] || ROLES.approver;
   const mayRevise = s => {
@@ -771,14 +786,16 @@ function App({initialData, initialRevision}) {
     });
   };
   const navigate = (id) => {
+    setReversalReceipt(null);
+    setAdjustmentTab(id==='reversalQueue'?'reversal':'refund');
+    if(id==='reversalQueue')id='adjustments';
     setPage(id); setQuery(""); setStatusFilter("全部状态"); setCreditApplicationFilter("全部申请状态"); setDrawer(null);
     try { window.history.replaceState(null, "", `#${id}`); } catch (e) {}
   };
   const changeRole = (next) => {
     setModal(null);
     setRole(next);
-    if (next === "enterprise") navigate("statements");
-    else if (['billing','statementReviewer'].includes(next)) navigate('statements');
+    if (next === 'enterprise'||next==='statementReviewer') navigate('statements');
     else if (next === "developer") navigate("usage");
     else if (next === "tech") navigate("exceptions");
     else navigate("overview");
@@ -904,30 +921,34 @@ function App({initialData, initialRevision}) {
     }
     if (m.kind.startsWith("receipt-")) return window.handleReceipt(m,values,{data,can,role,actor:activeRole.label.split(" · ")[0],simTime,makeId,commit,toast,close:()=>{setModal(null);setDrawer(null);}});
     if (m.kind === "refund-request") {
-      if (!can("refund")) { toast("仅财务审核角色可提交消费退款申请。", "warn"); return; }
+      if (!can("refund")) { toast("当前身份没有退款申请权限。", "warn"); return; }
       const call = m.item;
       const amount = Number(values.amount);
       const difference=m.differenceId && window.correctionRefundRows(data).find(r=>r.key===m.differenceId && r.call?.callId===call.callId);
       const available = m.differenceId ? difference?.available||0 : refundAvailable(data, call);
       if (amount <= 0 || amount > available) { toast("申请金额超过剩余可退金额，请刷新后重试。", "warn"); return; }
-      const refund = { id: makeId("RF-2026"), callId: call.callId, merchantId: call.merchantId, merchant: call.merchant, originalAmount: call.amount, requestedAmount: amount, status: "待授权审批", requester: activeRole.label.split(' · ')[0], requestedAt: simTime, reason: values.reason, evidence: values.evidence, receivableId: call.receivableId,source:difference?'对账差异':values.source,differenceId:difference?.key,statementId:difference?.statement.id,reducedDebt:difference?.reducedDebt };
+      if(!values.reason || !values.evidence?.trim() || !values.description?.trim() || (!difference && !values.sourceRef?.trim())){toast("请填写退款依据及来源记录。","warn");return;}
+      const refund = { id: makeId("RF-2026"), callId: call.callId, merchantId: call.merchantId, merchant: call.merchant, originalAmount: call.amount, requestedAmount: amount, status: "待授权审批", requester: activeRole.label.split(' · ')[0], requestedAt: simTime, reason: values.reason, description:values.description.trim(), sourceRef:values.sourceRef.trim(), evidence:values.evidence.trim(), receivableId: call.receivableId,source:difference?'对账差异':values.source,differenceId:difference?.key,statementId:difference?.statement.id,reducedDebt:difference?.reducedDebt };
       const check=buildRefundPlan(data,refund,simTime);
       if(check.error){toast(check.error,'warn');return;}
-      commit(`退款申请 ${refund.id}`, `提交授权审批｜原调用 ${call.callId}；申请 ${money(amount)}；可退上限 ${money(available)}。${values.reason}`, p => buildRefundPlan(p,refund,simTime).error?null:({ ...p, refunds: [refund, ...p.refunds] }));
+      refund.applicationPlan=check.plan;
+      refund.sourceSnapshot=window.refundSourceSnapshot(data,call,difference);
+      commit(`退款申请 ${refund.id}`, `提交授权审批｜原调用 ${call.callId}；申请 ${money(amount)}；可退上限 ${money(available)}。${values.reason}`, p => JSON.stringify(buildRefundPlan(p,refund,simTime).plan)!==JSON.stringify(check.plan)?null:({ ...p, refunds: [refund, ...p.refunds] }));
       setModal(null); toast("退款申请已提交；待独立授权审批前不会改动账户资金。", "good"); return;
     }
     if (m.kind === "approve-refund" || m.kind === "reject-refund") {
-      decideRefund(m.item.id, m.kind === "approve-refund", values.approvalNote);
+      decideRefund(m.item.id, m.kind === "approve-refund", values.approvalNote,values.reviewSignature);
       setModal(null); setDrawer(null); return;
     }
     if (m.kind === "reversal-request") {
       if (!can("reversal")) { toast("仅财务审核角色可申请资金冲正。", "warn"); return; }
       const receipt = m.item;
+      if ((data.rechargeRefunds||[]).some(r=>r.receiptId===receipt?.id && r.status!=='已驳回')) {toast('该到账有关联退款，不能直接冲正，请先核对退款记录。','warn');return;}
       if (!receipt || !ReceiptPolicy.done(receipt) || receipt.pendingReversalId) { toast("该到账已冲正、未完成或已有冲正申请，不可重复提交。", "warn"); return; }
       const sourceMerchantId = receipt.currentMerchantId || receipt.merchantId;
       if (values.reversalType === "distribution_error" && (!values.targetMerchantId || values.targetMerchantId === sourceMerchantId)) { toast("分配纠错必须选择不同于当前归属的正确商户。", "warn"); return; }
-      const reversal = { id: makeId("RV-2026"), receiptId: receipt.id, type: values.reversalType, sourceMerchantId, targetMerchantId: values.reversalType === "distribution_error" ? values.targetMerchantId : "", amount: receipt.amount, status: "待授权审批", requester: "沈清禾", requestedAt: simTime, reason: values.reason, evidence: values.evidence };
-      commit(`冲正申请 ${reversal.id}`, `提交独立授权审批｜到账 ${receipt.id}；类型 ${values.reversalType === "distribution_error" ? "仅分配错误" : "到账记录本身错误"}；受影响金额 ${money(receipt.amount)}。${values.reason}`, p => ({ ...p, reversals: [reversal, ...p.reversals], receipts: p.receipts.map(r => r.id === receipt.id ? { ...r, pendingReversalId: reversal.id, lockedForReversal: true } : r) }));
+      const reversal = { id: makeId("RV-2026"), receiptId: receipt.id, type: values.reversalType, sourceMerchantId, targetMerchantId: values.reversalType === "distribution_error" ? values.targetMerchantId : "", amount: receipt.amount, status: "待财务审核", requester: activeRole.label.split(' · ')[0], requestedAt: simTime, reason: values.reason, evidence: values.evidence };
+      commit(`冲正申请 ${reversal.id}`, `提交财务审核｜到账 ${receipt.id}；类型 ${values.reversalType === "distribution_error" ? "仅分配错误" : "到账记录本身错误"}；受影响金额 ${money(receipt.amount)}。${values.reason}`, p => ({ ...p, reversals: [reversal, ...p.reversals], receipts: p.receipts.map(r => r.id === receipt.id ? { ...r, pendingReversalId: reversal.id, lockedForReversal: true } : r) }));
       setModal(null); setDrawer(null); toast("冲正申请已提交，受影响到账已标记锁定；余额待审批通过后原子调整。", "good"); return;
     }
     if (m.kind === "approve-reversal" || m.kind === "reject-reversal") {
@@ -1194,12 +1215,12 @@ function App({initialData, initialRevision}) {
     return true;
   }
 
-  function decideRefund(id, approved, note) {
-    window.decideRefundWorkflow({ id, approved, note, data, can, commit, toast, simTime, money, makeId });
+  function decideRefund(id, approved, note,reviewSignature) {
+    window.decideRefundWorkflow({ id, approved, note,reviewSignature,actor:activeRole.label.split(" · ")[0], data, can, commit, toast, simTime, money, makeId });
   }
 
   function decideReversal(id, approved, note) {
-    window.decideReversalWorkflow({ id, approved, note, data, can, commit, toast, simTime, money, makeId, requestMerchantName });
+    window.decideReversalWorkflow({ id, approved, note, actor:activeRole.label.split(' · ')[0], data, can, commit, toast, simTime, money, makeId, requestMerchantName });
   }
 
   const latestOf=(id,type)=>data.requests.filter(r=>r.merchantId===id&&(!type||r.type===type)).sort((a,b)=>b.submittedAt.localeCompare(a.submittedAt))[0];
@@ -1259,6 +1280,7 @@ function App({initialData, initialRevision}) {
       return <React.Fragment key={group.group}><div className="nav-group-label">{group.group}</div>{items.map(item => <button key={item.id} className={`nav-item ${page === item.id ? "active" : ""}`} onClick={() => navigate(item.id)}><Icon name={item.icon} size={16} /><span>{item.label}</span></button>)}</React.Fragment>;
     })}
     {isDeveloper && <button className={`nav-item ${page === "usage" ? "active" : ""}`} onClick={() => navigate("usage")}><Icon name="pulse" size={16} /><span>调用与用量</span></button>}
+    {isPortal&&<button className={`nav-item ${page==='expenses'?'active':''}`} onClick={()=>navigate('expenses')}><Icon name="ledger" size={16}/><span>费用明细</span></button>}
     </nav>
     <div className="sidebar-spacer"></div>
     <div className="sandbox-card"><div className="sandbox-line"><span className="sandbox-dot"></span>演示沙箱运行中</div><div className="sandbox-note">SAMPLE DATA · LOCAL ONLY<br />Asia/Shanghai · CNY</div></div>
@@ -1274,7 +1296,7 @@ function App({initialData, initialRevision}) {
   }
 
   function Dashboard() {
-    return React.createElement(window.DashboardPage, { data, role, can, simTime, statementBillingAt, openNewRequest, openCreditBill, navigate, effectiveLimit, creditRemaining, overdueFor, money, shortMoney });
+    return React.createElement(window.DashboardPage, { data, role, actor:activeRole.label.split(' · ')[0], can, simTime, statementBillingAt, openNewRequest, openCreditBill, navigate, effectiveLimit, creditRemaining, overdueFor, money, shortMoney });
   }
 
   function CustomerPoolPage() {
@@ -1507,7 +1529,11 @@ function App({initialData, initialRevision}) {
     const versions = statement ? data.statements
       .filter(s => visibleStatement(s) && statementPeriodKey(s) === statementPeriodKey(statement))
       .sort((a, b) => Number(b.version || 0) - Number(a.version || 0)) : [];
-    const receipt = drawer.type === "receipt" ? data.receipts.find(r=>r.id===drawer.id) : null;
+    const receipt = drawer.type === "receipt" && !isPortal ? data.receipts.find(r=>r.id===drawer.id) : null;
+    const scopedMerchant=isPortal?portalMerchantId:null;
+    const trace=['funding','fundingSource'].includes(drawer.type)&&window.fundingRecords(data).find(e=>e.doc.id===drawer.id&&window.visibleFundingRecord(e,scopedMerchant));
+    const openTrace=id=>setDrawer({type:'funding',id,parent:drawer});
+    const closeTrace=()=>setDrawer(drawer.parent||null);
     const creditBill = drawer.type === "creditBill" ? data.creditBills.find(b=>b.id===drawer.id) : null;
     const receivable = drawer.type === "receivable" ? data.receivables.find(r=>r.id===drawer.id) : null;
     const creditDraftStatement = drawer.type === "creditDraft" ? data.statements.find(s=>s.id===drawer.id && !statementIsPublished(s)) : null;
@@ -1675,6 +1701,22 @@ function App({initialData, initialRevision}) {
       actions = exception.status!=="已关闭"&&allowed&&<Button kind="btn-primary" onClick={()=>setModal({kind:"resolve-exception",item:exception})}>记录处理结果</Button>;
       body = <>{summaryPanel([["异常类型",exception.type],["关联企业",exception.merchant],["商户 ID",exception.merchantId],["业务关联",exception.businessId],["优先级",<Badge tone={exception.severity==="高"?"bad":"warn"}>{exception.severity}</Badge>],["责任人",`${exception.owner} · ${exception.ownerRole}`],["处理状态",exception.status],["发现时间",exception.openedAt],["处理时限",exception.dueAt],["问题摘要",exception.summary],["处理说明",exception.resolution||"尚未填写"]])}<Panel title="处理要求" icon="info"><div className="form-help">受影响资金需避免重复消费；禁止删除历史记录或以无法解释的余额覆盖异常。故障降级放行须另外明确对象、时长、风险金额及审批依据。</div></Panel></>;
     }
+    if(trace){
+      const sourceOnly=drawer.type==='fundingSource';
+      title=sourceOnly?'原到账分配':`${trace.kind}详情`;meta=sourceOnly?trace.source:trace.doc.id;
+      const showSource=()=>{
+        if(drawer.parent?.id===trace.source){setDrawer(drawer.parent);return;}
+        const monthly=trace.kind==='账单冲正'||trace.kind==='差异退款';
+        const type=monthly?'statement':isPortal?'fundingSource':'receipt';
+        setDrawer({type,id:type==='fundingSource'?trace.doc.id:trace.source,parent:drawer});
+      };
+      body=<window.FundingDetail entry={trace} data={data} merchantId={scopedMerchant} {...{sourceOnly,showSource,summaryPanel}}/>;
+    }
+    const fundingBill=receivable||creditBill;
+    const currentBill=fundingBill&&(!drawer.accountVersion||drawer.accountVersion===fundingBill.accountVersion);
+    if(receipt||(statement?.publishedAt&&statement.replacesId)||currentBill){
+      body=<>{body}<window.FundingLinks data={data} receipt={receipt} statement={statement} bill={fundingBill} merchantId={scopedMerchant} open={openTrace}/></>;
+    }
     const creditDetail = Boolean(creditBill || receivable || creditDraftStatement);
     if(statement?.replacesId && statement.publishedAt && !isPortal) body=<>{body}<window.CorrectionRefunds data={data} statementId={statement.id} can={can} onOpenModal={m=>{setDrawer(null);setModal(m);}}/></>;
     if(can('exception-finance') && (receipt||receivable||creditBill||statement||creditDraftStatement)) {
@@ -1690,12 +1732,13 @@ function App({initialData, initialRevision}) {
       </label>
     );
     const fullPageDetail = statement || archive || creditDetail;
-    return <div className="drawer-backdrop" onMouseDown={e=>e.target===e.currentTarget&&setDrawer(null)}><aside className={`drawer ${statement || archive ?"statement-drawer":""} ${creditDetail?"credit-account-drawer":""}`}><div className="drawer-head">{fullPageDetail?<div className="statement-header-main"><button className="statement-back" onClick={()=>setDrawer(null)}><Icon name="chevron" size={14}/>返回列表</button><div className="drawer-heading"><div className="drawer-title">{title}</div></div></div>:<div className="drawer-heading"><div className="drawer-title">{title}</div><div className="drawer-meta">{meta}</div></div>}<div className="inline-actions">{versionPicker}{actions}<button className="icon-button" onClick={()=>setDrawer(null)} aria-label="关闭详情"><Icon name="close" size={14}/></button></div></div><div className="drawer-body">{body || <Empty/>}</div></aside></div>;
+    return <div className="drawer-backdrop" onMouseDown={e=>e.target===e.currentTarget&&closeTrace()}><aside className={`drawer ${statement || archive ?"statement-drawer":""} ${creditDetail?"credit-account-drawer":""}`}><div className="drawer-head">{fullPageDetail?<div className="statement-header-main"><button className="statement-back" onClick={closeTrace}><Icon name="chevron" size={14}/>{drawer.parent?'返回处理单':'返回列表'}</button><div className="drawer-heading"><div className="drawer-title">{title}</div></div></div>:<div className="drawer-heading"><div className="drawer-title">{title}</div><div className="drawer-meta">{meta}</div></div>}<div className="inline-actions">{versionPicker}{actions}<button className="icon-button" onClick={closeTrace} aria-label="关闭详情"><Icon name="close" size={14}/></button></div></div><div className="drawer-body">{body || <Empty/>}</div></aside></div>;
   }
 
   function CurrentPage() {
     if (!roleGate(page)) return <div className="access-denied"><div className="empty-mark"><Icon name="lock" size={20}/></div><h2>当前角色无权查看此业务</h2><p>{isDeveloper ? "开发者仅查看原有用量，不能访问企业授信、债务、账款及对账单。" : "页面级隐藏不等于安全控制；真实系统还需在服务端按角色与商户归属再次校验。"}</p><Button kind="btn-primary" onClick={()=>navigate(isPortal?"statements":isDeveloper?"usage":"overview")}>返回可访问的工作区</Button></div>;
     switch(page) {
+      case 'expenses': return <window.EnterpriseExpenses data={data} merchantId={portalMerchantId} onMerchant={setPortalMerchantId} openTrace={(id,source=false)=>{const doc=data.reversals.find(r=>r.id===id);setDrawer(source&&doc?.statementId?{type:'statement',id:doc.statementId}:{type:source?'fundingSource':'funding',id});}}/>;
       case "overview": return <Dashboard />;
       case "customer-pool": return <CustomerPoolPage />;
       case "credit": return <CreditPage />;
@@ -1713,9 +1756,9 @@ function App({initialData, initialRevision}) {
 
   return <div className="app-shell" style={{ "--accent": tweaks.accent || "#147c72" }}>
     {renderSideNav()}
-    <div className="main-column"><Header /><main className="content">{page==='receipts'?<window.ReceiptWorkspace {...{data,can,role,actor:activeRole.label.split(" · ")[0],setModal,openReceipt,exportCsv,commit}} />:page==='adjustments'?<window.AdjustmentsPage {...{data,can,onOpenModal:setModal,exportCsv,money,shortMoney}} />:<CurrentPage />}</main></div>
+    <div className="main-column"><Header /><main className="content">{roleGate(page)&&page==='receipts'?<window.ReceiptWorkspace {...{data,can,role,actor:activeRole.label.split(" · ")[0],setModal,openReceipt,exportCsv,commit}} startReversal={r=>{navigate('reversalQueue');setReversalReceipt(r);}}/>:roleGate(page)&&page==='adjustments'?<window.AdjustmentsPage key={role} initialTab={adjustmentTab} initialReceipt={reversalReceipt} consumeReceipt={()=>setReversalReceipt(null)} receiptOpen={Boolean(drawer)} {...{data,can,role,openReceipt,openStatement,actor:activeRole.label.split(' · ')[0],now:simTime,commit,toast,onOpenModal:setModal,exportCsv,money,shortMoney}} />:<CurrentPage />}</main></div>
     <div className="toast-wrap" aria-live="polite">{toasts.map(t=><div className="toast" key={t.id}><Icon name={t.tone==="warn"?"info":"check"} size={15}/><span>{t.text}</span></div>)}</div>
-    {modal && <FormModal key={`${modal.kind}-${modal.item?.id || "new"}-${modal.id || ""}`} modal={modal} data={data} signatureFor={settlementSignature} preview={["review-statement","publish-statement"].includes(modal.kind) && monthlyCreditPreview(data.statements.find(s=>s.id===modal.item.id),data,simTime)} onWorkflow={workflowModal} onClose={()=>setModal(null)} onSubmit={submitModal} />}
+    {modal && (['refund-request','refund-detail','approve-refund','reject-refund'].includes(modal.kind) ? <window.RefundSheet key={modal.kind+'-'+(modal.item.id||modal.item.callId)} {...{modal,data,simTime,can}} actor={activeRole.label.split(' · ')[0]} onClose={()=>setModal(null)} onSubmit={submitModal} onRelated={(type,id)=>{setModal(null);setDrawer({type,id});}}/> : <FormModal key={`${modal.kind}-${modal.item?.id || "new"}-${modal.id || ""}`} modal={modal} data={data} signatureFor={settlementSignature} preview={["review-statement","publish-statement"].includes(modal.kind) && monthlyCreditPreview(data.statements.find(s=>s.id===modal.item.id),data,simTime)} onWorkflow={workflowModal} onClose={()=>setModal(null)} onSubmit={submitModal} />)}
     <Drawer />
     <button className="style-trigger" onClick={()=>window.postMessage({type:"miaoda:tweaks:activate"},"*")} aria-label="打开风格面板"><Icon name="pulse" size={14}/><span>风格</span></button>
     <TweaksPanel title="界面风格"><TweakSection label="信息密度"/><TweakRadio label="表格排版" value={tweaks.density} options={[{value:"regular",label:"标准"},{value:"compact",label:"紧凑"}]} onChange={v=>setTweak("density",v)}/><TweakSlider label="表格字号" value={tweaks.tableFontSize} min={11} max={15} step={1} unit="px" onChange={v=>setTweak("tableFontSize",v)}/><TweakSection label="强调色"/><TweakColor label="交互强调" value={tweaks.accent} options={["#147c72","#3564b8","#a66a13"]} onChange={v=>setTweak("accent",v)}/></TweaksPanel>

@@ -6,7 +6,7 @@ function CreditMeterVisual({ account, effectiveLimit, creditRemaining, shortMone
   return <div className="credit-meter"><div className="credit-track"><span className="credit-used" style={{ width: `${usedPct}%` }}></span><span className="credit-reserved" style={{ width: `${reservePct}%` }}></span></div><div className="credit-meter-labels"><span>已占用 {shortMoney(account.used)}</span><span>可用 {shortMoney(Math.max(0, creditRemaining(account)))}</span></div></div>;
 }
 
-function DashboardPage({ data, role, can, simTime, statementBillingAt, openNewRequest, openCreditBill, navigate, effectiveLimit, creditRemaining, overdueFor, money, shortMoney }) {
+function DashboardPage({ data, role, actor, can, simTime, statementBillingAt, openNewRequest, openCreditBill, navigate, effectiveLimit, creditRemaining, overdueFor, money, shortMoney }) {
   const { Icon, Button, Panel, Metric, Empty, Badge } = window;
   const pendingReq = data.requests.filter(r => !["已通过并生效", "已通过待生效", "未通过"].includes(r.status)).length;
   const pendingReceipts = data.receipts.filter(r => r.status === "待核验").length;
@@ -19,13 +19,14 @@ function DashboardPage({ data, role, can, simTime, statementBillingAt, openNewRe
   });
   const waitingStatement = latestStatements.filter(s => statementBillingAt(s.period) <= simTime && ["待财务核对", "待发布", "待确认", "异议处理中"].includes(s.status)).length;
   const tasks = [
+    ...(can('reversal-approve') ? data.reversals.filter(r=>ReversalPolicy.pending(r.status)&&r.requester!==actor).slice(0,1).map(r=>({title:`资金冲正待财务审核 · ${r.statementId||r.receiptId}`,meta:`${r.id}　申请人 ${r.requester}`,page:'reversalQueue',tone:'warn'})) : []),
+    ...(can('finance') ? ['待财务审核','待打款'].flatMap(status=>{const rows=(data.rechargeRefunds||[]).filter(r=>r.status===status);return rows.length?[{title:`充值退款 · ${status}`,meta:`${rows.length} 笔 · ${rows[0].merchant} · ${rows[0].id}`,page:'adjustments',tone:'warn'}]:[];}) : []),
     ...(can('dispute') ? ['已更正待回复','待财务核查'].filter(status=>data.disputes.some(d=>d.status===status)).map(status=>({title:`对账异议 · ${status}`,meta:`${data.disputes.filter(d=>d.status===status).length} 条`,page:'disputes',tone:'warn'})) : []),
     ...(can("finance") ? data.receipts.filter(r => r.status === "待核验").slice(0, 2).map(r => ({ title: `待核验到账 · ${r.merchant}`, meta: `${r.id}　${money(r.amount)}　有效到账 ${r.receivedAt}`, page: "receipts", tone: "warn" })) : []),
     ...(can("approve") ? data.requests.filter(r => r.stage === "approval").slice(0, 1).map(r => ({ title: `申请待授权审批 · ${r.merchant}`, meta: `${r.id}　${r.type}　提交人 ${r.applicant}`, page: "approvals", tone: "info" })) : []),
     ...(can("statement") ? data.creditBills.filter(b => b.type !== "自然月账款" && b.status === "待财务核对").slice(0, 1).map(b => ({ title: `信用账款待财务核对 · ${b.merchant}`, meta: `${b.id}　${b.period}　${b.type} ${money(b.amount)}`, page: "receivables", bill: b, tone: "warn" })) : []),
     ...(can("statement") ? data.creditBills.filter(b => b.type !== "自然月账款" && b.status === "审核通过待发布").slice(0, 1).map(b => ({ title: `信用账款待正式发布 · ${b.merchant}`, meta: `${b.id}　${b.period}　${money(b.amount)}`, page: "receivables", bill: b, tone: "info" })) : []),
     ...(can("refund-approve") ? data.refunds.filter(r => r.status === "待授权审批").slice(0, 1).map(r => ({ title: `消费退款待授权审批 · ${r.merchant}`, meta: `${r.id}　原调用 ${r.callId}　${money(r.requestedAmount)}`, page: "adjustments", tone: "warn" })) : []),
-    ...(can("reversal-approve") ? data.reversals.filter(r => r.status === "待授权审批").slice(0, 1).map(r => ({ title: `资金冲正待授权审批 · ${r.receiptId}`, meta: `${r.id}　受影响金额 ${money(r.amount)}　来源 ${r.sourceMerchantId}`, page: "adjustments", tone: "warn" })) : []),
     ...(can("statement") ? latestStatements.filter(s => statementBillingAt(s.period) <= simTime && s.status === "待财务核对").slice(0, 1).map(s => ({ title: `月度对账单待财务核对 · ${s.merchant}`, meta: `${s.period}　V${s.version}　${money(s.amount)}`, page: "statements", tone: "warn" })) : []),
     ...(can("statement") ? latestStatements.filter(s => s.status === "待发布").slice(0, 1).map(s => ({ title: `月度对账单待发布 · ${s.merchant}`, meta: `${s.period}　V${s.version}　${money(s.amount)}`, page: "statements", tone: "info" })) : []),
     ...(can("exception-finance") || can("exception-tech") ? data.exceptions.filter(x => x.status !== "已关闭" && (role !== "tech" || x.ownerRole === "tech")).slice(0, 2).map(x => ({ title: `${x.type} · ${x.merchant}`, meta: `${x.id}　负责人 ${x.owner}　处理时限 ${x.dueAt}`, page: "exceptions", tone: x.severity === "高" ? "warn" : "info" })) : [])
@@ -131,7 +132,7 @@ function FormModal({ modal, data, preview, signatureFor, onClose, onSubmit, onWo
     "reject-refund": { title: "驳回退款申请", desc: "驳回不改变原调用、账户现金或信用欠款。请说明原因并保留审计记录。", fields: [
       { name: "approvalNote", label: "驳回原因", type: "textarea", full: true, required: true }
     ], submit: "驳回申请" },
-    "reversal-request": { title: "申请资金冲正", desc: "选择分配错误或到账记录本身错误。提交后锁定相关到账/抵欠资金；授权审批前不改变正式余额。", fields: [
+    "reversal-request": { title: "申请资金冲正", desc: "提交后锁定相关到账及抵欠资金，由另一位财务审核人员审批。", fields: [
       { name: "reversalType", label: "冲正类型", type: "select", required: true, options: [{ value: "distribution_error", label: "仅分配错误（保留真实到账）" }, { value: "receipt_error", label: "到账记录本身错误（撤销资金影响）" }] },
       { name: "targetMerchantId", label: "正确商户（仅分配错误时填写）", type: "select", required: false, options: fundOpts },
       { name: "reason", label: "冲正原因及依据", type: "textarea", full: true, required: true },
